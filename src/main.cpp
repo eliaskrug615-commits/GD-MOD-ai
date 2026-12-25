@@ -60,7 +60,8 @@ static Plan mutate() {
     if (rnd(0, 1)) {
         // Feinschliff: vorhandene Klicks leicht verschieben oder anders lang halten
         Plan q;
-        for (auto [t, hold] : p) {
+        for (auto [key, len] : p) {
+            int t = key, hold = len; // Kopien, die man aendern darf
             if (t >= s_from && rnd(0, 2) == 0) {
                 if (rnd(0, 7) == 0) continue;
                 t = std::max(s_from, t + rnd(-12, 12));
@@ -68,15 +69,16 @@ static Plan mutate() {
             }
             q[t] = hold;
         }
-        if (rnd(0, 1)) q[rnd(s_from, s_bestTick + 20)] = rnd(2, 40);
+        if (rnd(0, 1)) q[rnd(s_from, s_bestTick + 20)] = rnd(1, 40);
         return q;
     }
     p.erase(p.lower_bound(s_from), p.end());
     int t = s_from + rnd(0, 60);
     while (t <= s_bestTick + 30) {
-        int hold = rnd(0, 2) ? rnd(2, 24) : rnd(25, 480);
+        bool spam = rnd(0, 3) == 0; // schnelle Klickfolgen
+        int hold = spam ? rnd(1, 4) : rnd(0, 2) ? rnd(2, 24) : rnd(25, 480);
         p[t] = hold;
-        t += hold + rnd(4, 100);
+        t += hold + (spam ? rnd(1, 8) : rnd(1, 100));
     }
     return p;
 }
