@@ -1,0 +1,13 @@
+{
+  "geode": "6.1.0",
+  "gd": { "win": "2.2091", "android": "2.2091" },
+  "id": "elias.lern-ki",
+  "name": "Lern-KI",
+  "version": "v0.1.0",
+  "developer": "Elias",
+  "description": "Lernt ein Level durch Ausprobieren (nur im Practice Mode).",
+  "tags": ["cheat", "offline"],
+  "settings": {
+    "enabled": { "type": "bool", "name": "KI an", "default": true }
+  }
+}
