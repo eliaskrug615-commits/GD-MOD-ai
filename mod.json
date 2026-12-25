@@ -3,11 +3,14 @@
   "gd": { "win": "2.2091", "android": "2.2091" },
   "id": "elias.lern-ki",
   "name": "Lern-KI",
-  "version": "v0.1.0",
+  "version": "v0.3.0",
   "developer": "Elias",
   "description": "Lernt ein Level durch Ausprobieren (nur im Practice Mode).",
   "tags": ["cheat", "offline"],
   "settings": {
-    "enabled": { "type": "bool", "name": "KI an", "default": true }
+    "enabled": { "type": "bool", "name": "KI an", "default": true },
+    "speed": { "type": "int", "name": "Tempo", "default": 1, "min": 1, "max": 10, "control": { "slider": true } },
+    "turbo": { "type": "int", "name": "Turbo bis zum Checkpoint", "default": 8, "min": 1, "max": 20, "control": { "slider": true } },
+    "replay": { "type": "bool", "name": "Makro nur abspielen", "default": false }
   }
 }
