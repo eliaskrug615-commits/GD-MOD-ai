@@ -1,8 +1,10 @@
 #include <Geode/Geode.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/CCScheduler.hpp>
 #include <random>
 #include <map>
+#include <sstream>
 
 using namespace geode::prelude;
 
@@ -10,7 +12,7 @@ using namespace geode::prelude;
 using Plan = std::map<int, int>;
 
 static Plan s_best, s_try;
-static int s_bestTick = 0, s_attempt = 0, s_holdUntil = -1;
+static int s_bestTick = 0, s_attempt = 0, s_holdUntil = -1, s_stale = 0, s_from = 0;
 static float s_bestPercent = 0.f;
 static bool s_down = false, s_done = false;
 static std::mt19937 s_rng{std::random_device{}()};
@@ -22,15 +24,57 @@ static bool active() {
     return pl && pl->m_isPracticeMode && Mod::get()->getSettingValue<bool>("enabled");
 }
 
-// Besten Plan kopieren und kurz vor dem Tod veraendern
+static bool replayOnly() { return Mod::get()->getSettingValue<bool>("replay"); }
+
+static auto macroPath(GJGameLevel* level) {
+    int id = level->m_levelID.value();
+    std::string name = id ? fmt::format("{}.txt", id)
+        : fmt::format("lokal-{}.txt", std::string(level->m_levelName));
+    return Mod::get()->getSaveDir() / name;
+}
+
+static void saveMacro(GJGameLevel* level) {
+    std::ostringstream out;
+    out << s_bestTick << ' ' << s_bestPercent << ' ' << s_done << '\n';
+    for (auto [tick, hold] : s_best) out << tick << ' ' << hold << '\n';
+    if (!utils::file::writeString(macroPath(level), out.str()))
+        log::warn("Makro konnte nicht gespeichert werden");
+}
+
+static void loadMacro(GJGameLevel* level) {
+    auto text = utils::file::readString(macroPath(level));
+    if (!text) return;
+    std::istringstream in(text.unwrap());
+    in >> s_bestTick >> s_bestPercent >> s_done;
+    int tick, hold;
+    while (in >> tick >> hold) s_best[tick] = hold;
+}
+
+// Alles vor s_from bleibt fest (Checkpoint), danach wird probiert.
+// Je laenger ohne Fortschritt, desto weiter geht die KI zurueck.
 static Plan mutate() {
     Plan p = s_best;
-    int window = rnd(0, 4) ? rnd(60, 150) : rnd(200, 700);
-    int from = std::max(0, s_bestTick - window);
-    p.erase(p.lower_bound(from), p.end());
-    int t = from + rnd(0, 60);
+    int depth = 1 + (s_stale / 60) % 8;
+    int window = rnd(40, 120 * depth);
+    s_from = std::max(0, s_bestTick - window);
+    if (rnd(0, 1)) {
+        // Feinschliff: vorhandene Klicks leicht verschieben oder anders lang halten
+        Plan q;
+        for (auto [t, hold] : p) {
+            if (t >= s_from && rnd(0, 2) == 0) {
+                if (rnd(0, 7) == 0) continue;
+                t = std::max(s_from, t + rnd(-12, 12));
+                hold = std::max(1, hold + rnd(-10, 10));
+            }
+            q[t] = hold;
+        }
+        if (rnd(0, 1)) q[rnd(s_from, s_bestTick + 20)] = rnd(2, 40);
+        return q;
+    }
+    p.erase(p.lower_bound(s_from), p.end());
+    int t = s_from + rnd(0, 60);
     while (t <= s_bestTick + 30) {
-        int hold = rnd(0, 2) ? rnd(2, 24) : rnd(25, 110);
+        int hold = rnd(0, 2) ? rnd(2, 24) : rnd(25, 480);
         p[t] = hold;
         t += hold + rnd(4, 100);
     }
@@ -65,7 +109,9 @@ class $modify(PlayLayer) {
 
     void setupHasCompleted() {
         s_best.clear(); s_try.clear();
-        s_bestTick = 0; s_attempt = 0; s_bestPercent = 0.f; s_done = false;
+        s_bestTick = s_attempt = s_stale = s_from = 0;
+        s_bestPercent = 0.f; s_done = false;
+        loadMacro(m_level);
         PlayLayer::setupHasCompleted();
         auto label = CCLabelBMFont::create("", "bigFont.fnt");
         label->setID("status"_spr);
@@ -79,21 +125,24 @@ class $modify(PlayLayer) {
         s_holdUntil = -1;
         s_down = false;
         if (active()) {
-            s_try = s_done ? s_best : mutate();
-            s_attempt++;
+            // immer vom Start, damit das Makro exakt bleibt
+            this->removeAllCheckpoints();
+            if (s_done || replayOnly()) { s_try = s_best; s_from = 0; }
+            else { s_try = mutate(); s_attempt++; s_stale++; }
         }
         PlayLayer::resetLevel();
         this->updateLabel();
     }
-
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         PlayLayer::destroyPlayer(player, object);
-        if (object == m_anticheatSpike || !active() || s_done) return;
+        if (object == m_anticheatSpike || !active() || s_done || replayOnly()) return;
         int tick = m_gameState.m_currentProgress;
         if (m_player1->m_isDead && tick > s_bestTick) {
             s_bestTick = tick;
             s_best = s_try;
+            s_stale = 0;
             s_bestPercent = this->getCurrentPercent();
+            saveMacro(m_level);
             this->updateLabel();
         }
     }
@@ -103,8 +152,22 @@ class $modify(PlayLayer) {
             s_done = true;
             s_best = s_try;
             s_bestPercent = 100.f;
+            saveMacro(m_level);
             this->updateLabel();
         }
         PlayLayer::levelComplete();
+    }
+};
+
+// Tempo: mehr Spielzeit pro Bild, die Physik-Ticks bleiben gleich gross
+class $modify(CCScheduler) {
+    void update(float dt) {
+        if (active()) {
+            // Turbo bis kurz vor die Stelle, an der probiert wird
+            auto pl = PlayLayer::get();
+            bool fixed = pl->m_gameState.m_currentProgress < s_from - 240;
+            dt *= Mod::get()->getSettingValue<int64_t>(fixed ? "turbo" : "speed");
+        }
+        CCScheduler::update(dt);
     }
 };
